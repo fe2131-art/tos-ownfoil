@@ -1,0 +1,184 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Ownfoil 2.5.0, the self-hosted
+    # game library manager and shop
+    # server for supported handheld
+    # console clients (library
+    # scanning and identification,
+    # multi-user authentication, shop
+    # customisation), packaged
+    # unmodified from the upstream
+    # author's Docker Hub image
+    # a1ex4/ownfoil:2.5.0,
+    # version-pinned for amd64 and
+    # arm64 (verified from the Docker
+    # Hub API), not latest. Licence:
+    # AGPL-3.0 (upstream LICENSE
+    # bundled verbatim as
+    # upstream-LICENSE.txt); Ownfoil
+    # is a project of a1ex4 and its
+    # contributors. It is an
+    # independent open-source project
+    # and is not affiliated with or
+    # endorsed by any console
+    # manufacturer. No external
+    # database is needed: data is
+    # stored in SQLite files in the
+    # app data folder.
+    image: a1ex4/ownfoil:2.5.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Data layout in the app data
+    # folder: data/games is your
+    # library (put your own game
+    # files there; it is mounted as
+    # /games, the default library
+    # path), data/config holds the
+    # configuration, the SQLite
+    # databases, the generated
+    # session secret and the
+    # generated admin password file
+    # described below, and data/data
+    # holds the title database cache
+    # and artwork. Privacy: your
+    # library, configuration and
+    # generated secrets stay in the
+    # app data folder, and deleting
+    # that folder deletes them.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/games:/games
+      - /Volume1/DockerAppData/__APP_ID__/data/config:/app/config
+      - /Volume1/DockerAppData/__APP_ID__/data/data:/app/data
+    # Web UI and shop only:
+    # <NAS>:18622/ (8465 inside the
+    # container). No other port is
+    # published and host networking
+    # is not used. The optional LAN
+    # discovery responder (UDP
+    # broadcast, which would need
+    # host networking) is switched
+    # off in the seeded settings;
+    # add the shop address manually
+    # in your client instead.
+    # Authentication, verified live:
+    # no user and no default
+    # password are packaged. On
+    # first start the wrapper
+    # generates a random admin
+    # password into
+    # data/config/admin-password.txt
+    # (mode 600) in the app data
+    # folder and passes it to the
+    # upstream USER_ADMIN_NAME /
+    # USER_ADMIN_PASSWORD startup
+    # mechanism, so the admin
+    # account "admin" exists before
+    # the Web UI serves requests and
+    # authentication is never left
+    # disabled. No guest user is
+    # created. Read the admin
+    # password there, sign in at
+    # <NAS>:18622/, then add shop
+    # users in the settings. Keep
+    # the password file secret and
+    # unchanged (changing it changes
+    # the admin password on the next
+    # start). The connection is
+    # unencrypted HTTP, so use it
+    # only on a trusted LAN and
+    # never expose port 18622 to
+    # the internet.
+    ports:
+      - "18622:8465"
+    # No secret is written in this
+    # file: the wrapper generates
+    # the admin password into the
+    # app data folder at start.
+    # PUID/PGID are fixed to
+    # 1000:1000, the upstream
+    # default user. Third-party API
+    # disclosure: your library files
+    # and configuration are not sent
+    # anywhere. The title database
+    # (cnmts, versions, languages
+    # and region title metadata) is
+    # downloaded from
+    # github.com/a1ex4/ownfoil
+    # releases on first start and
+    # refreshed periodically, and
+    # title artwork is fetched from
+    # the image URLs listed in that
+    # metadata; only those metadata
+    # and artwork requests leave the
+    # NAS, with no library data.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PUID=1000
+      - PGID=1000
+    # user: "0:0" is DELIBERATE and
+    # only for startup: the wrapper
+    # creates the generated admin
+    # password file and the seeded
+    # settings, then replicates the
+    # upstream entrypoint (create
+    # the unprivileged ownfoil user
+    # uid 1000, fix ownership, drop
+    # to it with sudo) before the
+    # server serves requests; the
+    # root fallback only triggers
+    # where dropping privileges is
+    # impossible. No secret reaches
+    # the container log (verified
+    # live).
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /games /app/config /app/data
+        if [ ! -s /app/config/admin-password.txt ]; then
+          printf 'Aa1%s\n' "$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')" > /app/config/admin-password.txt
+        fi
+        chmod 600 /app/config/admin-password.txt
+        if [ ! -s /app/config/settings.yaml ]; then
+          printf 'services:\n  discovery:\n    enabled: false\n' > /app/config/settings.yaml
+        fi
+        export USER_ADMIN_NAME=admin
+        USER_ADMIN_PASSWORD=$(cat /app/config/admin-password.txt)
+        export USER_ADMIN_PASSWORD
+        unset USER_GUEST_NAME USER_GUEST_PASSWORD
+        gid=${PGID:-1000}
+        uid=${PUID:-1000}
+        getent group "$gid" >/dev/null || addgroup -g "$gid" -S ownfoil || true
+        GROUP=$(getent group "$gid" | cut -d ":" -f 1)
+        getent passwd "$uid" >/dev/null || adduser -u "$uid" -G "$GROUP" -S ownfoil || true
+        chown -R "$uid:$gid" /app /root 2>/dev/null || true
+        echo "Starting ownfoil"
+        if sudo -E -u "#$uid" true 2>/dev/null; then
+          exec sudo -E -u "#$uid" python /app/run.py
+        else
+          exec python /app/run.py
+        fi
+    # Healthcheck: python3 is in the
+    # image (verified) and the home
+    # page answers once the server
+    # is up (start_period is
+    # generous for the first-start
+    # title database download on
+    # slower NAS hardware). This
+    # probe makes no external
+    # connection.
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8465/', timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18622
+    protocol: http
