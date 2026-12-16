@@ -117,22 +117,24 @@ services:
       - TZ=${TZ:-Asia/Shanghai}
       - PUID=1000
       - PGID=1000
-    # user: "0:0" is DELIBERATE and
-    # only for startup: the wrapper
-    # creates the generated admin
-    # password file and the seeded
-    # settings, then replicates the
-    # upstream entrypoint (create
-    # the unprivileged ownfoil user
-    # uid 1000, fix ownership, drop
-    # to it with sudo) before the
-    # server serves requests; the
-    # root fallback only triggers
-    # where dropping privileges is
-    # impossible. No secret reaches
-    # the container log (verified
+    # Non-root (V1 rectification):
+    # the wrapper creates the
+    # generated admin password
+    # file and the seeded settings
+    # in the app data folder
+    # (which the installer gives
+    # to uid 1000) and the server
+    # runs as the unprivileged
+    # ownfoil user (uid 1000),
+    # never as root. The user
+    # creation / ownership steps
+    # in the wrapper are
+    # best-effort and no-ops when
+    # already running as uid
+    # 1000. No secret reaches the
+    # container log (verified
     # live).
-    user: "0:0"
+    user: "1000:1000"
     entrypoint:
       - /bin/sh
       - -c
